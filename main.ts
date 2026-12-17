@@ -45,6 +45,8 @@ export interface Config {
   coverageStakeSol: number;
   buySlippageBps: number;
   sellSlippageBps: number;
+  maxAttemptsPerMint: number; // retries after a slippage-rejected/failed buy
+  retryCooldownSlots: number;
 }
 
 export const CONFIG: Config = {
@@ -59,17 +61,19 @@ export const CONFIG: Config = {
   minMomentum: 0.03,
   maxMomentum: 0.45,
   maxWhaleShare: 0.55,
-  stakeCapSol: 0.18,
+  stakeCapSol: 0.3,
   takeProfit: 0.1,
   trailGiveback: 0.07,
   hardTakeProfit: 0.45,
   stopLoss: -0.2,
   timeoutSlots: 2500,
-  inactiveSlots: 450,
+  inactiveSlots: 300,
   coverageTarget: 26,
   coverageStakeSol: 0.02,
   buySlippageBps: 0,
   sellSlippageBps: 10_000,
+  maxAttemptsPerMint: 2,
+  retryCooldownSlots: 40,
 };
 
 interface TradeRec {
@@ -86,7 +90,8 @@ interface MintInfo {
   trades: TradeRec[]; // recent only, pruned
   lastTradeSlot: number;
   creatorSold: boolean;
-  attempted: boolean;
+  attempts: number;
+  retryAfterSlot: number;
 }
 
 interface HeldInfo {
@@ -112,7 +117,7 @@ export function createBot(overrides: Partial<Config> = {}): Bot {
   const infoFor = (mint: string): MintInfo => {
     let info = infos.get(mint);
     if (!info) {
-      info = { createdSlot: null, creator: null, trades: [], lastTradeSlot: -1, creatorSold: false, attempted: false };
+      info = { createdSlot: null, creator: null, trades: [], lastTradeSlot: -1, creatorSold: false, attempts: 0, retryAfterSlot: -1 };
       infos.set(mint, info);
     }
     return info;
@@ -153,7 +158,18 @@ export function createBot(overrides: Partial<Config> = {}): Bot {
 
       // ---- track fills: entries, completed round trips ----
       for (const f of batch.fills) {
-        if (f.status !== 'filled') continue;
+        if (f.status !== 'filled') {
+          // A zero-slippage buy that was rejected (price ran during latency)
+          // or a failed tx costs nothing but the attempt; let the coin
+          // re-qualify after a cooldown instead of dropping it for good.
+          if (f.side === 'buy' && !state.positions.has(f.mint)) {
+            const info = infos.get(f.mint);
+            if (info && info.attempts < cfg.maxAttemptsPerMint) {
+              info.retryAfterSlot = slot + cfg.retryCooldownSlots;
+            }
+          }
+          continue;
+        }
         if (f.side === 'buy') {
           if (!held.has(f.mint)) {
             held.set(f.mint, { entrySlot: f.slot, peakPnl: -Infinity, coverage: false, sellSentSlot: -1 });
@@ -256,7 +272,8 @@ export function createBot(overrides: Partial<Config> = {}): Bot {
         if (seenThisBatch.has(mint)) continue;
         seenThisBatch.add(mint);
         const info = infos.get(mint);
-        if (!info || info.attempted || info.creatorSold) continue;
+        if (!info || info.creatorSold) continue;
+        if (info.attempts >= cfg.maxAttemptsPerMint || slot < info.retryAfterSlot) continue;
         if (state.positions.has(mint) || pendingBuyMints.has(mint) || completedTrips.has(mint)) continue;
         const curve = state.curves.get(mint);
         if (!curve || curve.complete) continue;
@@ -332,7 +349,7 @@ export function createBot(overrides: Partial<Config> = {}): Bot {
         if (room <= 0 || orders.length >= maxOrders) break;
         if (free < c.stake + txFee) continue;
         const info = infos.get(c.mint)!;
-        info.attempted = true;
+        info.attempts++;
         buysSent++;
         orders.push({ side: 'buy', mint: c.mint, quote_lamports: c.stake, max_slippage_bps: cfg.buySlippageBps });
         free -= c.stake + txFee;
