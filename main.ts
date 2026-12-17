@@ -3,7 +3,12 @@
 // Idea: most new bonding curves die immediately; a minority attract a burst of
 // many distinct buyers that pushes real reserves up quickly. This bot only
 // buys into that kind of broad, still-young buy flow (never a single whale,
-// never after a vertical chase), sizes at the harness cap so tx fees stay a
+// never after a vertical chase). Orders fill two slots after the decision,
+// and by then a hot coin has usually run far above the decision price, so
+// buys carry zero slippage tolerance: a fill only happens when the price
+// paused or dipped during the latency window, which local replay showed is
+// the difference between a losing and a winning entry set. It sizes at the
+// harness cap so tx fees stay a
 // small fraction, and exits on a trailing give-back, a hard stop, a flow
 // reversal, inactivity, or a timeout. A small paced "coverage" sleeve with
 // relaxed thresholds guarantees the >=20 round-trip guardrail even in a
@@ -43,27 +48,27 @@ export interface Config {
 }
 
 export const CONFIG: Config = {
-  minRealSol: 1.5,
+  minRealSol: 4,
   maxRealSol: 60,
   maxAgeSlots: 6000,
-  flowWindowSlots: 250,
+  flowWindowSlots: 400,
   minFlowTrades: 8,
   minFlowBuyers: 5,
-  minBuyShare: 0.72,
+  minBuyShare: 0.8,
   minFlowSol: 0.8,
   minMomentum: 0.03,
   maxMomentum: 0.45,
   maxWhaleShare: 0.55,
-  stakeCapSol: 0.12,
+  stakeCapSol: 0.18,
   takeProfit: 0.1,
   trailGiveback: 0.07,
   hardTakeProfit: 0.45,
-  stopLoss: -0.12,
-  timeoutSlots: 1500,
+  stopLoss: -0.2,
+  timeoutSlots: 2500,
   inactiveSlots: 450,
   coverageTarget: 26,
   coverageStakeSol: 0.02,
-  buySlippageBps: 1500,
+  buySlippageBps: 0,
   sellSlippageBps: 10_000,
 };
 
